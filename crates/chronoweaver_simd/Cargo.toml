@@ -1,0 +1,26 @@
+[package]
+name = "chronoweaver_simd"
+description = "Allocation-free SIMD operations for Chronoweave recurrence parsing."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+wide = { workspace = true, features = [] }
+
+[dev-dependencies]
+chronoweave = { workspace = true, features = ["alloc", "cron", "rrule"] }
+metabench = { workspace = true, features = [] }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "operations"
+harness = false

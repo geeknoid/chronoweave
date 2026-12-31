@@ -1,0 +1,7 @@
+[alias]
+bench-all = "bench --workspace --all-features"
+coverage = "llvm-cov --workspace --all-features --fail-under-lines 100 --fail-uncovered-lines 0"
+
+# Metabench needs the target root when Cargo places executables under build/.../out.
+[env]
+CARGO_TARGET_DIR = { value = "target", relative = true }

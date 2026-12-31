@@ -1,0 +1,244 @@
+name: main
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  testing:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        toolchain: [RUST_MSRV, RUST_LATEST]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          rust-toolchain: ${{ matrix.toolchain }}
+          cargo-tools: CARGO_NEXTEST_VERSION
+      - name: Build all targets
+        run: cargo build --workspace --all-targets --all-features --locked
+      # The SIMD benchmarks depend on chronoweave with alloc, cron and rrule enabled.
+      - name: Core-only tests
+        if: success() || failure()
+        run: cargo nextest run -p chronoweave --lib --tests --no-default-features --locked
+      - name: Default-feature tests
+        if: success() || failure()
+        run: cargo nextest run -p chronoweave --lib --tests --locked
+      - name: All-feature tests
+        if: success() || failure()
+        run: cargo nextest run --workspace --lib --tests --all-features --locked
+      - name: Doc tests
+        if: success() || failure()
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo test --workspace --doc --all-features --locked
+
+  release:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          rust-toolchain: RUST_MSRV
+      - name: Release build
+        run: cargo build --workspace --all-features --release --locked
+
+  static-analysis:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          rust-toolchain: RUST_LATEST
+          rust-components: clippy, rustfmt
+          cargo-tools: CARGO_DENY_VERSION, CARGO_SORT_VERSION, CARGO_RDME_VERSION, CARGO_HACK_VERSION
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Source format
+        if: success() || failure()
+        run: cargo fmt --all --check
+      - name: Manifest format
+        if: success() || failure()
+        run: cargo sort --workspace --check --grouped
+      - name: Feature combinations
+        if: success() || failure()
+        run: cargo hack check --workspace --feature-powerset --locked
+      - name: Dependency validation
+        if: success() || failure()
+        run: cargo deny --all-features check all
+      - name: Pin check for GitHub Actions
+        if: success() || failure()
+        shell: bash
+        run: |
+          if grep -rnE '^\s*-?\s*uses:\s+[^./]' .github/ | grep -vE '@[0-9a-f]{40}(\s|$)'; then
+            echo "Found an unpinned GitHub Action reference."
+            exit 1
+          fi
+      - name: README
+        if: success() || failure()
+        run: cargo rdme --workspace-project chronoweave --readme-path README.md --check --no-fail-on-warnings
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust-toolchain: RUST_NIGHTLY
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+        run: cargo doc --workspace --no-deps --all-features --locked
+
+  spell-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust-toolchain: RUST_LATEST
+          cargo-tools: CARGO_SPELLOTRON_VERSION
+      - name: Check spelling
+        run: cargo spellotron check --no-user-config
+
+  differential:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          rust-toolchain: RUST_LATEST
+      - name: Install oracle dependencies
+        run: python -m pip install --target target/oracle-python -r scripts/requirements-oracle.txt
+      - name: Build oracle
+        run: cargo build -p chronoweave --example oracle --locked
+      - name: Compare recurrence outputs
+        env:
+          PYTHONPATH: target/oracle-python
+        run: python scripts/differential.py
+      - name: Check the non-atomic recurrence engine
+        run: |
+          rustup target add thumbv6m-none-eabi
+          cargo check --locked -p chronoweave --lib --no-default-features --features rrule --target thumbv6m-none-eabi
+      - name: Verify the locked Chrono transition certificate
+        run: python scripts/verify_chrono_certificate.py
+      - name: Replay committed fuzz inputs
+        timeout-minutes: 10
+        run: |
+          cargo build --manifest-path fuzz/Cargo.toml --locked --target-dir target/fuzz
+          for target in parsers recurrence; do
+            target/fuzz/debug/"$target" -runs=0 -timeout=10 -artifact_prefix=target/fuzz/ "fuzz/corpus/$target"
+          done
+
+  extended-analysis:
+    if: github.event_name == 'pull_request'
+    needs: [testing, static-analysis]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          rust-toolchain: RUST_NIGHTLY
+          cargo-tools: CARGO_CAREFUL_VERSION, CARGO_NEXTEST_VERSION
+      - name: Careful
+        if: success() || failure()
+        run: cargo careful nextest run --workspace --lib --tests --all-features --locked --target ${{ matrix.target }}
+
+  mutation-testing:
+    if: github.event_name == 'pull_request'
+    needs: [testing]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          enable-wild-linker: true
+          rust-toolchain: RUST_LATEST
+          cargo-tools: CARGO_GAMMA_VERSION
+      - name: Generate PR diff
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          git fetch --no-tags origin "$BASE_BRANCH"
+          git diff FETCH_HEAD...HEAD > diff.txt
+      - name: Mutate diff
+        timeout-minutes: 45
+        run: cargo gamma run --workspace --all-features --in-diff diff.txt --min-score 100 --color=never
+
+  coverage:
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      CARGO_LLVM_COV_TARGET_DIR: ${{ github.workspace }}/target/ci-coverage-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          enable-sccache: true
+          rust-toolchain: RUST_LATEST
+          rust-components: llvm-tools-preview
+          cargo-tools: CARGO_LLVM_COV_VERSION
+      - name: Generate coverage
+        run: cargo llvm-cov --workspace --all-features --locked --fail-under-lines 100 --fail-under-functions 100 --fail-uncovered-lines 0 --lcov --output-path lcov-all.info
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
+        if: env.CODECOV_TOKEN != ''
+        with:
+          token: ${{ env.CODECOV_TOKEN }}
+          files: lcov-all.info
+          fail_ci_if_error: true

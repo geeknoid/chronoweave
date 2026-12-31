@@ -1,0 +1,9 @@
+/target/
+**/__fuzz__/
+**/*.rs.bk
+/rust_out
+__pycache__/
+/diff.txt
+/lcov-all.info
+/gamma-out/
+/gamma-report*

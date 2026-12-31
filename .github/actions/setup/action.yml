@@ -1,0 +1,118 @@
+name: Setup Environment
+description: Install pinned Rust toolchains and Cargo tools, with optional build caches.
+
+inputs:
+  enable-sccache:
+    description: Enable sccache.
+    default: 'false'
+  rust-toolchain:
+    description: Comma-separated Rust versions or names from constants.env.
+    default: ''
+  rust-components:
+    description: Comma-separated Rust components.
+    default: ''
+  cargo-tools:
+    description: Comma-separated pinned tool versions or constants.env names.
+    default: ''
+  enable-wild-linker:
+    description: Install the Wild linker on Linux.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Load repository constants
+      shell: bash
+      run: |
+        echo "CARGO_TERM_COLOR=always" >> "$GITHUB_ENV"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          if [[ -z "$line" || "$line" == \#* ]]; then
+            continue
+          fi
+          if [[ ! "$line" =~ ^([A-Z][A-Z0-9_]*)=([A-Za-z0-9_.+-]+)$ ]]; then
+            echo "Invalid repository tool constant." >&2
+            exit 1
+          fi
+          echo "$line" >> "$GITHUB_ENV"
+        done < "$GITHUB_WORKSPACE/constants.env"
+
+    - name: Resolve tool versions
+      if: inputs.rust-toolchain != '' || inputs.cargo-tools != ''
+      id: expand
+      shell: bash
+      env:
+        SETUP_RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
+        SETUP_CARGO_TOOLS: ${{ inputs.cargo-tools }}
+      run: |
+        if [[ "$SETUP_RUST_TOOLCHAIN$SETUP_CARGO_TOOLS" == *$'\n'* || "$SETUP_RUST_TOOLCHAIN$SETUP_CARGO_TOOLS" == *$'\r'* ]]; then
+          echo "Tool selections must use a single line." >&2
+          exit 1
+        fi
+        expanded=""
+        IFS=',' read -ra parts <<< "$SETUP_RUST_TOOLCHAIN"
+        for part in "${parts[@]}"; do
+          part=${part// /}
+          if [[ "$part" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+            part=$(printenv "$part")
+          fi
+          if [[ ! "$part" =~ ^(stable|beta|nightly(-[0-9]{4}-[0-9]{2}-[0-9]{2})?|[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+            echo "Invalid Rust toolchain." >&2
+            exit 1
+          fi
+          expanded+="${expanded:+,}$part"
+        done
+        echo "toolchain=$expanded" >> "$GITHUB_OUTPUT"
+        if [[ -n "$expanded" ]]; then
+          echo "RUSTUP_TOOLCHAIN=${expanded%%,*}" >> "$GITHUB_ENV"
+        fi
+
+        expanded=""
+        IFS=',' read -ra parts <<< "$SETUP_CARGO_TOOLS"
+        for tool in "${parts[@]}"; do
+          tool=${tool// /}
+          if [[ "$tool" =~ ^CARGO_([A-Z0-9_]+)_VERSION$ ]]; then
+            name=$(printf '%s' "${BASH_REMATCH[1]}" | tr 'A-Z_' 'a-z-')
+            version=$(printenv "$tool")
+            tool="cargo-$name@$version"
+          elif [[ "$tool" =~ ^([^@]+)@([A-Z][A-Z0-9_]*)$ ]]; then
+            name=${BASH_REMATCH[1]}
+            version=$(printenv "${BASH_REMATCH[2]}")
+            tool="$name@$version"
+          fi
+          if [[ ! "$tool" =~ ^[a-z][a-z0-9-]*@[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]]; then
+            echo "Invalid pinned Cargo tool." >&2
+            exit 1
+          fi
+          expanded+="${expanded:+, }$tool"
+        done
+        echo "cargo_tools=$expanded" >> "$GITHUB_OUTPUT"
+
+    - name: Configure sccache
+      if: inputs.enable-sccache == 'true' && !(runner.os == 'Windows' && runner.arch == 'ARM64')
+      shell: bash
+      run: |
+        echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+        echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+
+    - name: Start sccache
+      if: inputs.enable-sccache == 'true' && !(runner.os == 'Windows' && runner.arch == 'ARM64')
+      uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696
+      with:
+        version: ${{ env.SCCACHE_VERSION }}
+
+    - name: Install Rust
+      if: inputs.rust-toolchain != ''
+      uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        toolchain: ${{ steps.expand.outputs.toolchain }}
+        components: ${{ inputs.rust-components }}
+
+    - name: Install Cargo tools
+      if: inputs.cargo-tools != ''
+      uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87
+      with:
+        tool: ${{ steps.expand.outputs.cargo_tools }}
+
+    - name: Install Wild linker
+      if: inputs.enable-wild-linker == 'true' && runner.os == 'Linux'
+      uses: davidlattimore/wild-action@0bbbfa5df4380cab8e63cb8505a1ce65e1d10203

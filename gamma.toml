@@ -1,0 +1,6 @@
+profile = "gamma"
+# Test oracles and work counters still run, but are not production mutation targets.
+exclude-files = [
+    "crates/chronoweave/src/cron/schedule_tests.rs",
+    "crates/chronoweave/src/rrule/cursor_model_tests.rs",
+]

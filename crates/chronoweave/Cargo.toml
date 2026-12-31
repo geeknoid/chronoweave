@@ -1,0 +1,72 @@
+[package]
+name = "chronoweave"
+description = "Fast, feature-rich cron and RFC 5545 recurrence. Timezone-aware, DST-aware, and allocation-free at the core."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+exclude = ["benches/measurement_baseline.json"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["cron", "rrule"]
+cron = []
+rrule = []
+jiff = ["dep:jiff"]
+chrono = ["dep:chrono", "dep:chrono-tz"]
+alloc = []
+periods = ["rrule"]
+serde = ["alloc", "dep:serde"]
+simd = ["rrule", "dep:chronoweaver_simd"]
+
+[dependencies]
+chrono = { workspace = true, optional = true, features = ["std"] }
+chrono-tz = { workspace = true, optional = true, features = ["std"] }
+chronoweaver_simd = { workspace = true, optional = true, features = [] }
+jiff = { workspace = true, optional = true, features = ["tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"] }
+serde = { workspace = true, optional = true, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+allocation-counter = { workspace = true, features = [] }
+chrono = { workspace = true, features = ["std"] }
+chrono-tz = { workspace = true, features = ["std"] }
+compact_str = { workspace = true, features = [] }
+cron = { workspace = true, features = [] }
+croner = { workspace = true, features = [] }
+metabench = { workspace = true, features = [] }
+proptest = { workspace = true, features = ["std"] }
+rrule = { workspace = true, features = [] }
+self_cell = { workspace = true, features = [] }
+serde_json = { workspace = true, features = ["std"] }
+serde_test = { workspace = true, features = [] }
+stats_alloc = { workspace = true, features = [] }
+typed-arena = { workspace = true, features = [] }
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "recurrence"
+harness = false
+required-features = ["cron", "rrule", "jiff", "chrono"]
+
+[[bench]]
+name = "measurement"
+harness = false
+required-features = ["cron", "rrule", "jiff", "chrono"]
+
+[[bench]]
+name = "seeking"
+harness = false
+required-features = ["rrule"]
+
+[[example]]
+name = "oracle"
+required-features = ["rrule"]

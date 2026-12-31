@@ -1,0 +1,30 @@
+[package]
+name = "chronoweave-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+chronoweave = { path = "../crates/chronoweave", default-features = false, features = ["cron", "rrule", "jiff", "chrono", "periods", "serde"] }
+libfuzzer-sys = { version = "0.4", default-features = false, features = ["link_libfuzzer"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[[bin]]
+name = "parsers"
+path = "fuzz_targets/parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recurrence"
+path = "fuzz_targets/recurrence.rs"
+test = false
+doc = false
+bench = false
